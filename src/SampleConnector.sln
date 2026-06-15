@@ -1,11 +1,13 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 16
-VisualStudioVersion = 16.0.32126.315
+# Visual Studio Version 18
+VisualStudioVersion = 18.6.11822.322
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleConnector", "SampleConnector.csproj", "{5743A62A-1198-474D-BB6B-1832A5238200}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SampleConnectorUnitTests", "..\test\SampleConnectorUnitTests\SampleConnectorUnitTests.csproj", "{E3F22FAA-89E6-4339-A583-7DF76D42BDA0}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RevitConnector", "..\RevitConnector\RevitConnector.csproj", "{513A40FC-25B1-4FA2-9915-A139FEF6CCB5}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SharedModels", "..\SharedModels\SharedModels.csproj", "{52F5F559-E5C9-46D1-9C44-E2B33F54F323}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -17,10 +19,14 @@ Global
 		{5743A62A-1198-474D-BB6B-1832A5238200}.Debug|x64.Build.0 = Debug|x64
 		{5743A62A-1198-474D-BB6B-1832A5238200}.Release|x64.ActiveCfg = Release|x64
 		{5743A62A-1198-474D-BB6B-1832A5238200}.Release|x64.Build.0 = Release|x64
-		{E3F22FAA-89E6-4339-A583-7DF76D42BDA0}.Debug|x64.ActiveCfg = Debug|x64
-		{E3F22FAA-89E6-4339-A583-7DF76D42BDA0}.Debug|x64.Build.0 = Debug|x64
-		{E3F22FAA-89E6-4339-A583-7DF76D42BDA0}.Release|x64.ActiveCfg = Release|x64
-		{E3F22FAA-89E6-4339-A583-7DF76D42BDA0}.Release|x64.Build.0 = Release|x64
+		{513A40FC-25B1-4FA2-9915-A139FEF6CCB5}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{513A40FC-25B1-4FA2-9915-A139FEF6CCB5}.Debug|x64.Build.0 = Debug|Any CPU
+		{513A40FC-25B1-4FA2-9915-A139FEF6CCB5}.Release|x64.ActiveCfg = Release|Any CPU
+		{513A40FC-25B1-4FA2-9915-A139FEF6CCB5}.Release|x64.Build.0 = Release|Any CPU
+		{52F5F559-E5C9-46D1-9C44-E2B33F54F323}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{52F5F559-E5C9-46D1-9C44-E2B33F54F323}.Debug|x64.Build.0 = Debug|Any CPU
+		{52F5F559-E5C9-46D1-9C44-E2B33F54F323}.Release|x64.ActiveCfg = Release|Any CPU
+		{52F5F559-E5C9-46D1-9C44-E2B33F54F323}.Release|x64.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

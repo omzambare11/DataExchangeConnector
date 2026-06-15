@@ -1,12 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Configuration;
-using System.Globalization;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Markup;
 using Autodesk.DataExchange;
 using Autodesk.DataExchange.Core.Enums;
 using Autodesk.DataExchange.Core.Interface;
@@ -14,6 +5,17 @@ using Autodesk.DataExchange.Core.Models;
 using Autodesk.DataExchange.Interface;
 using Autodesk.DataExchange.UI.Core;
 using Autodesk.DataExchange.UI.Core.Interfaces;
+using System;
+using System.Collections.Generic;
+using System.Configuration;
+using System.Diagnostics;
+using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using static System.Net.Mime.MediaTypeNames;
 using WindowStateEnum = Autodesk.DataExchange.UI.Core.Enums.WindowState;
 
 namespace SampleConnector
@@ -23,11 +25,14 @@ namespace SampleConnector
         private CustomReadWriteModel customReadWriteModel;
         private SDKOptionsDefaultSetup sdkOptions;
         private IClient client;
+        private readonly IntPtr _hostHandle;
+        public IInteropBridge Bridge { get; private set; }
+
 
         public SampleHostWindow()
         {
-            this.InitializeComponent();
-            this.RegisterSystemLanguage();
+            //this.InitializeComponent();
+            //this.RegisterSystemLanguage();
             this.InitializeConnector();
         }
 
@@ -66,15 +71,24 @@ namespace SampleConnector
 
         private void InitializeConnector()
         {
+
+
             // Read configuration
-            var authClientId = ConfigurationManager.AppSettings["AuthClientId"];
-            var authClientSecret = ConfigurationManager.AppSettings["AuthClientSecret"];
-            var authCallback = ConfigurationManager.AppSettings["AuthCallback"];
-            var logLevel = ConfigurationManager.AppSettings?["LogLevel"];
-            var connectorName = ConfigurationManager.AppSettings["ConnectorName"];
-            var connectorVersion = ConfigurationManager.AppSettings["ConnectorVersion"];
-            var hostApplicationName = ConfigurationManager.AppSettings["HostApplicationName"];
-            var hostApplicationVersion = ConfigurationManager.AppSettings["HostApplicationVersion"];
+            var authClientId = "vqzxALitdPHMRr507AgLrcAZg1Y8GQfF";
+            var authCallback = "http://127.0.0.1:63212/";
+            var logLevel = "";
+            var connectorName = "Om's Connector";
+            var connectorVersion = "1.0.1";
+            var hostApplicationName = "Autodesk Revit 2027";
+            var hostApplicationVersion = "2027";
+            //var authClientId = ConfigurationManager.AppSettings["AuthClientId"];
+            //var authClientSecret = ConfigurationManager.AppSettings["AuthClientSecret"];
+            //var authCallback = ConfigurationManager.AppSettings["AuthCallback"];
+            //var logLevel = ConfigurationManager.AppSettings?["LogLevel"];
+            //var connectorName = ConfigurationManager.AppSettings["ConnectorName"];
+            //var connectorVersion = ConfigurationManager.AppSettings["ConnectorVersion"];
+            //var hostApplicationName = ConfigurationManager.AppSettings["HostApplicationName"];
+            //var hostApplicationVersion = ConfigurationManager.AppSettings["HostApplicationVersion"];
 
             // Validate required configuration
             if (string.IsNullOrEmpty(authClientId))
@@ -98,7 +112,7 @@ namespace SampleConnector
                 throw new ConfigurationErrorsException("ConnectorName, ConnectorVersion, HostApplicationName, and HostApplicationVersion are required in App.config.");
             }
 
-            // Step 1: Create SDK options (using PKCE auth flow - no client secret needed)
+            // Step 1: SDK Options
             this.sdkOptions = new SDKOptionsDefaultSetup()
             {
                 CallBack = authCallback,
@@ -109,46 +123,51 @@ namespace SampleConnector
                 HostApplicationVersion = hostApplicationVersion,
             };
 
-            // Step 2: Create the Client (this triggers authentication)
+            // Step 2: Create Client
             this.client = new Client(this.sdkOptions);
 
-            // Configure logging
+            // Logging
             if (this.GetLogLevel(logLevel) == LogLevel.Debug)
             {
                 this.SetDebugLogLevel(this.sdkOptions?.Logger);
             }
 
-            // Step 3: Create the exchange model with the client
+            // Step 3: Exchange Model
             this.customReadWriteModel = new CustomReadWriteModel(this.client);
 
-            // Load locally cached exchanges
+            // Load cached exchanges
             this.LoadLocalExchanges();
 
-            // Step 4: Create InteropBridgeOptions from the client
+            // Step 4: Bridge Options
             var bridgeOptions = InteropBridgeOptions.FromClient(this.client);
+
             bridgeOptions.Exchange = this.customReadWriteModel;
-            bridgeOptions.Invoker = new MainThreadInvoker(this.Dispatcher);
-            bridgeOptions.FeedbackUrl = "https://some.feedback.url";
-            bridgeOptions.HostWindowHandle = new WindowInteropHelper(this).Handle;
 
-            // Step 5: Create the bridge and assign it to the model
+            bridgeOptions.Invoker =
+                new MainThreadInvoker(
+                    System.Windows.Threading.Dispatcher.CurrentDispatcher);
+
+            bridgeOptions.FeedbackUrl =
+                "https://company-feedback-url";
+
+            // Step 5: Create Bridge
             var bridge = InteropBridgeFactory.Create(bridgeOptions);
+
             this.customReadWriteModel.Bridge = bridge;
+            this.Bridge = bridge;
 
-            // Subscribe to ClientStateChanged event for UI state notifications
-            bridge.ClientStateChanged += (sender, e) =>
-            {
-                if (e.IsConnected)
-                {
-                    // Set the document name only after the Connector UI is connected.
-                    // If SetDocumentName is called too early, it will have no effect
-                    // because the Connector UI does not yet exist at that point.
-                    this.customReadWriteModel.Bridge.SetDocumentName("Sample Document");
-                }
-            };
+            // Step 6: Connected Event
+            //bridge.ClientStateChanged += (sender, e) =>
+            //{
+            //    if (e.IsConnected)
+            //    {
+            //        this.customReadWriteModel.Bridge
+            //            .SetDocumentName("Revit Document");
+            //    }
+            //};
 
-            // Initialize and launch the connector UI asynchronously
-            _ = this.InitializeAndLaunchConnectorUi(bridge);
+            // Step 7: Launch UI
+            _ = InitializeAndLaunchConnectorUi(bridge);
         }
 
         private async Task InitializeAndLaunchConnectorUi(IInteropBridge interopBridge)
@@ -158,11 +177,17 @@ namespace SampleConnector
                 // Initialize the interop bridge first
                 await interopBridge.InitializeAsync();
 
+
                 // Then launch the connector UI
                 await interopBridge.LaunchConnectorUiAsync();
+          
+
+
+
             }
             catch (Exception ex)
             {
+                MessageBox.Show(ex.ToString());
                 // Log errors during initialization/launching
                 this.sdkOptions?.Logger?.Error(ex);
                 throw;

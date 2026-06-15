@@ -12,6 +12,7 @@ namespace SampleConnector
         public MainThreadInvoker(Dispatcher dispatcher)
         {
             this.dispatcher = dispatcher;
+            RevitConnector.Logging.ConnectorLogger.Info("MainThreadInvoker created");
         }
 
         public async Task<T> InvokeAsync<T>(Func<Task<T>> func)

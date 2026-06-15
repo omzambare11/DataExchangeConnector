@@ -2,14 +2,18 @@ using Autodesk.DataExchange.Core.Enums;
 using Autodesk.DataExchange.DataModels;
 using Autodesk.DataExchange.SchemaObjects.Units;
 using Autodesk.GeometryPrimitives.Data;
+using Autodesk.GeometryPrimitives.Data;
 using Autodesk.GeometryPrimitives.Data.DX;
 using Autodesk.GeometryUtilities.MeshAPI;
 using Autodesk.Parameters;
+using SharedModels;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
+using System.Windows;
 
 namespace SampleConnector
 {
@@ -45,7 +49,7 @@ namespace SampleConnector
                 new Vertex(1, -1, 1),
                 new Vertex(1, 1, 1),
                 new Vertex(-1, 1, 1)
-},
+            },
             Faces = new List<Face>
             {
                 new Face { Corners = new List<int> { 0, 2, 1 }, FaceColor = new Color(255, 255, 255, 255) },
@@ -67,31 +71,31 @@ namespace SampleConnector
         /// <summary>
         /// Adds objects with varied geometry types cycling through STP, IFC, OBJ, and MeshAPI.
         /// </summary>
-        public static Task AddVariedGeometryObjects(ElementDataModel dataModel, int numberOfObjects)
-        {
-            if (dataModel == null) throw new ArgumentNullException(nameof(dataModel));
+        //public static Task AddVariedGeometryObjects(ElementDataModel dataModel, int numberOfObjects)
+        //{
+        //    if (dataModel == null) throw new ArgumentNullException(nameof(dataModel));
 
-            try
-            {
-                string uniquePrefix = GetRandomId();
-                for (int i = 0; i < numberOfObjects; i++)
-                {
-                    var element = dataModel.AddElement(CreateElementProperties(
-                        $"Object-{uniquePrefix}-{i + 1}",
-                        $"Object-{uniquePrefix}-{i + 1}"));
+        //    try
+        //    {
+        //        string uniquePrefix = GetRandomId();
+        //        for (int i = 0; i < numberOfObjects; i++)
+        //        {
+        //            var element = dataModel.AddElement(CreateElementProperties(
+        //                $"Object-{uniquePrefix}-{i + 1}",
+        //                $"Object-{uniquePrefix}-{i + 1}"));
 
-                    var geometry = CreateGeometryByType(i % 4, i);
-                    dataModel.SetElementGeometry(element, new List<ElementGeometry> { geometry });
-                }
+        //            var geometry = CreateGeometryByType(i % 4, i);
+        //            dataModel.SetElementGeometry(element, new List<ElementGeometry> { geometry });
+        //        }
 
-                return Task.CompletedTask;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error adding varied geometry objects: {ex.Message}");
-                throw;
-            }
-        }
+        //        return Task.CompletedTask;
+        //    }
+        //    catch (Exception ex)
+        //    {
+        //        Console.WriteLine($"Error adding varied geometry objects: {ex.Message}");
+        //        throw;
+        //    }
+        //}
 
         /// <summary>
         /// Generates a random unique identifier for naming purposes.
@@ -694,6 +698,171 @@ namespace SampleConnector
 
             polyLineElementGeometry.Add(ElementDataModel.CreatePrimitiveGeometry(geomContainer, commonRenderStyle));
             dataModel.SetElementGeometry(polyLineElement, polyLineElementGeometry);
+        }
+
+
+
+
+        public static Autodesk.GeometryUtilities.MeshAPI.Mesh CreateBoxMesh(
+            double minX,
+            double minY,
+            double minZ,
+            double maxX,
+            double maxY,
+            double maxZ)
+        {
+            return new Autodesk.GeometryUtilities.MeshAPI.Mesh
+            {
+                Vertices = new List<Vertex>
+        {
+            new Vertex(minX,minY,minZ),
+            new Vertex(maxX,minY,minZ),
+            new Vertex(maxX,maxY,minZ),
+            new Vertex(minX,maxY,minZ),
+
+            new Vertex(minX,minY,maxZ),
+            new Vertex(maxX,minY,maxZ),
+            new Vertex(maxX,maxY,maxZ),
+            new Vertex(minX,maxY,maxZ)
+        },
+
+                Faces = new List<Face>
+        {
+            new Face(){Corners=new List<int>{0,1,2}},
+            new Face(){Corners=new List<int>{0,2,3}},
+
+            new Face(){Corners=new List<int>{4,5,6}},
+            new Face(){Corners=new List<int>{4,6,7}},
+
+            new Face(){Corners=new List<int>{0,1,5}},
+            new Face(){Corners=new List<int>{0,5,4}},
+
+            new Face(){Corners=new List<int>{1,2,6}},
+            new Face(){Corners=new List<int>{1,6,5}},
+
+            new Face(){Corners=new List<int>{2,3,7}},
+            new Face(){Corners=new List<int>{2,7,6}},
+
+            new Face(){Corners=new List<int>{3,0,4}},
+            new Face(){Corners=new List<int>{3,4,7}}
+        }
+            };
+        }
+
+
+        /// <summary>
+        /// Adds all elements (walls, doors, windows, floors, curves, etc.)
+        /// from ExchangeContext into the data model.
+        /// </summary>
+
+        public static async Task AddAllElements(ElementDataModel dataModel)
+        {
+            foreach (var elementData in ExchangeContext.Elements)
+            {
+                try
+                {
+                    var element = dataModel.AddElement(new ElementProperties(
+                        elementData.Id,
+                        elementData.Name,
+                        elementData.Category,
+                        elementData.FamilyType ?? elementData.Category,
+                        "Generic Object"));
+
+                    var geometries = new List<ElementGeometry>();
+
+                    // solid mesh geometry
+                    if (elementData.Geometry?.Vertices?.Count > 0)
+                    {
+                        var mesh = CreateBoxMesh(
+                            elementData.MinX,
+                            elementData.MinY,
+                            elementData.MinZ,
+                            elementData.MaxX,
+                            elementData.MaxY,
+                            elementData.MaxZ);
+
+                        geometries.Add(
+                            ElementDataModel.CreateMeshGeometry(
+                                mesh,
+                                elementData.Name));
+                    }
+
+                    if (geometries.Count > 0)
+                        dataModel.SetElementGeometry(element, geometries);
+
+                    await AddElementParameters(element, elementData);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Skipping element {elementData.Id} ({elementData.Category}): {ex.Message}");
+                }
+            }
+
+            MessageBox.Show(
+               $"Final EDM Elements = {dataModel.Elements.Count()}");
+        }
+
+        // Maps category name to a mesh color
+        private static Color CategoryColor(string category)
+        {
+            switch (category)
+            {
+                case "Walls": return new Color(200, 200, 200, 255); // light grey
+                case "Doors": return new Color(139, 90, 43, 255); // brown
+                case "Windows": return new Color(173, 216, 230, 255); // light blue
+                case "Floors": return new Color(180, 180, 140, 255); // tan
+                case "Ceilings": return new Color(240, 240, 240, 255); // white
+                case "Roofs": return new Color(160, 82, 45, 255); // sienna
+                case "Columns": return new Color(128, 128, 128, 255); // grey
+                default: return new Color(100, 149, 237, 255); // cornflower blue
+            }
+        }
+
+        // Generates a uniform open knot vector for a B-spline
+        private static List<double> GenerateUniformKnots(int controlPointCount, int degree)
+        {
+            int knotCount = controlPointCount + degree + 1;
+            var knots = new List<double>();
+
+            for (int i = 0; i < knotCount; i++)
+            {
+                if (i <= degree)
+                    knots.Add(0);
+                else if (i >= knotCount - degree - 1)
+                    knots.Add(1);
+                else
+                    knots.Add((double)(i - degree) / (controlPointCount - degree));
+            }
+
+            return knots;
+        }
+
+    private static async Task AddElementParameters(Element element, ElementData elem)
+        {
+            var paramValues = new Dictionary<string, string>
+    {
+        { "Category",   elem.Category          ?? "" },
+        { "FamilyType", elem.FamilyType         ?? "" },
+        { "Level",      elem.Level              ?? "" },
+        { "Length",     elem.Length.ToString("F4") },
+        { "Area",       elem.Area.ToString("F4")   },
+        { "Volume",     elem.Volume.ToString("F4") },
+        { "Height",     elem.Height.ToString("F4") },
+        { "Width",      elem.Width.ToString("F4")  },
+    };
+
+            foreach (var kv in paramValues)
+            {
+                var param = new Parameter(kv.Key, kv.Value)
+                {
+                    ReadOnly = false,
+                    IsCustomParameter = true,
+                    SampleText = kv.Value,
+                    Description = $"Revit parameter: {kv.Key}",
+                    GroupID = Group.IdentityData.DisplayName()
+                };
+                await element.CreateInstanceParameterAsync(param);
+            }
         }
     }
 }
