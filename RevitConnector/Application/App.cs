@@ -2,6 +2,7 @@
 using System.Reflection;
 using Autodesk.Revit.UI;
 using RevitConnector.Logging;
+using RevitConnector.ExternalEvents;
 
 namespace RevitConnector.Application
 {
@@ -37,6 +38,13 @@ namespace RevitConnector.Application
             panel.AddItem(buttonData);
 
             ConnectorLogger.Info("RevitConnector UI initialized and ribbon button added");
+
+            RevitExternalEvents.ImportExchangeHandler =
+    new ImportExchangeHandler();
+
+            RevitExternalEvents.ImportExchangeEvent =
+                ExternalEvent.Create(
+                    RevitExternalEvents.ImportExchangeHandler);
             return Result.Succeeded;
         }
 

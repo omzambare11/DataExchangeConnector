@@ -162,8 +162,11 @@
   <ItemGroup>
     <Compile Include="Application\App.cs" />
     <Compile Include="Commands\OpenConnectorCommand.cs" />
+    <Compile Include="ExternalEvents\ImportExchangeHandler.cs" />
+    <Compile Include="ExternalEvents\RevitExternalEvents.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Services\ExchangeBuilder.cs" />
+    <Compile Include="Services\ExchangeImporter.cs" />
     <Compile Include="Services\RevitElementReader.cs" />
     <Compile Include="Shared\RevitContext.cs" />
   </ItemGroup>

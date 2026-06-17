@@ -14,6 +14,7 @@ namespace SampleConnector
     using OneOf.Types;
     using RevitConnector.Logging;
     using SharedModels;
+    using System.Diagnostics;
     using System;
     using System.Collections.Generic;
     using System.Linq;
@@ -242,28 +243,148 @@ namespace SampleConnector
             {
                 var dataExchangeIdentifier = CreateDataExchangeIdentifier(exchangeItem);
                 var response = await this.Client.GetElementDataModelAsync(dataExchangeIdentifier);
-               
+
                 this.currentElementDataModel = response.Value;
 
-                //ElementDataModel elementDataModel = await this.BuildElementDataModel();
-                //await this.Client.SyncExchangeDataAsync(dataExchangeIdentifier, elementDataModel);
+                ConnectorLogger.Info("BuildElementDataModel START");
 
-                ConnectorLogger.Info("PrepareElementDataModel START");
+                // Build the ElementDataModel and pass exchange identifiers so parameter creation can register tasks
+                ElementDataModel elementDataModel = await this.BuildElementDataModel(dataExchangeIdentifier.ExchangeId, dataExchangeIdentifier.CollectionId);
 
-                ElementDataModel elementDataModel =
-                    await PrepareElementDataModel(exchangeItem);
+                // Log built ElementDataModel details for diagnostics (use reflection on SDK Element objects)
+                try
+                {
+                    int elemCount = elementDataModel?.Elements?.Count() ?? 0;
+                    ConnectorLogger.Info($"Built ElementDataModel: Elements={elemCount}");
+                    int sampleLimit = Math.Min(10, elemCount);
+                    foreach (var el in elementDataModel.Elements.Take(sampleLimit))
+                    {
+                        try
+                        {
+                            var geomObj = el.GetType().GetProperty("Geometry")?.GetValue(el);
+                            int vcount = 0;
+                            int fcount = 0;
+                            if (geomObj != null)
+                            {
+                                var verts = geomObj.GetType().GetProperty("Vertices")?.GetValue(geomObj) as System.Collections.ICollection;
+                                var faces = geomObj.GetType().GetProperty("Faces")?.GetValue(geomObj) as System.Collections.ICollection;
+                                vcount = verts?.Count ?? 0;
+                                fcount = faces?.Count ?? 0;
+                            }
 
-                ConnectorLogger.Info("PrepareElementDataModel DONE");
+                            var id = GetPropString(el, "Id") ?? GetPropString(el, "id") ?? "";
+                            var name = GetPropString(el, "Name") ?? GetPropString(el, "name") ?? "";
+                            var category = GetPropString(el, "Category") ?? GetPropString(el, "category") ?? "";
+
+                            ConnectorLogger.Info($"ElementDump: Id={id} Name='{name}' Category={category} Vertices={vcount} Faces={fcount}");
+
+                            if (vcount > 0 && geomObj != null)
+                            {
+                                try
+                                {
+                                    var verts = geomObj.GetType().GetProperty("Vertices")?.GetValue(geomObj) as System.Collections.IEnumerable;
+                                    var samples = new List<string>();
+                                    int taken = 0;
+                                    foreach (var vv in verts)
+                                    {
+                                        if (taken++ >= 3) break;
+                                        // expect vv to be an array or object with X/Y/Z
+                                        if (vv is double[] arr && arr.Length >= 3)
+                                        {
+                                            samples.Add($"[{Math.Round(arr[0],6)},{Math.Round(arr[1],6)},{Math.Round(arr[2],6)}]");
+                                        }
+                                        else
+                                        {
+                                            try
+                                            {
+                                                var px = vv.GetType().GetProperty("X")?.GetValue(vv);
+                                                var py = vv.GetType().GetProperty("Y")?.GetValue(vv);
+                                                var pz = vv.GetType().GetProperty("Z")?.GetValue(vv);
+                                                if (px != null && py != null && pz != null)
+                                                {
+                                                    samples.Add($"[{Math.Round(Convert.ToDouble(px),6)},{Math.Round(Convert.ToDouble(py),6)},{Math.Round(Convert.ToDouble(pz),6)}]");
+                                                }
+                                            }
+                                            catch { }
+                                        }
+                                    }
+
+                                    if (samples.Count > 0)
+                                        ConnectorLogger.Info($"ElementSampleVertices: Id={id} Samples={string.Join(";", samples)}");
+                                }
+                                catch { }
+                            }
+                        }
+                        catch (Exception inner)
+                        {
+                            ConnectorLogger.Warning($"Failed to inspect element via reflection: {inner.Message}");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    ConnectorLogger.Error($"ElementDataModel diagnostic logging failed: {ex.Message}");
+                }
+
+                ConnectorLogger.Info("BuildElementDataModel DONE");
+
+                // Guard: avoid uploading empty models
+                if (elementDataModel == null || !elementDataModel.Elements.Any())
+                {
+                    RevitConnector.Logging.ConnectorLogger.Warning($"Aborting UpdateExchangeAsync: no elements to upload for ExchangeId={exchangeItem?.ExchangeID}");
+                    this.Bridge?.SendNotification($"No geometry to upload for '{exchangeItem?.Name}'", SeverityEnum.Warning, 5000);
+                    return;
+                }
 
                 ConnectorLogger.Info("SyncExchangeDataAsync START");
+
+                // Dump a JSON summary of the ElementDataModel for diagnostics
+                try
+                {
+                    var summary = new
+                    {
+                        Elements = elementDataModel.Elements.Select(el => new
+                        {
+                            Id = GetPropString(el, "Id") ?? GetPropString(el, "id"),
+                            Name = GetPropString(el, "Name") ?? GetPropString(el, "name"),
+                            Category = GetPropString(el, "Category") ?? GetPropString(el, "category"),
+                            Vertices = (int?) (el.GetType().GetProperty("Geometry")?.GetValue(el) is object g &&
+                                g.GetType().GetProperty("Vertices")?.GetValue(g) is System.Collections.ICollection vc ? vc.Count : 0),
+                            Faces = (int?) (el.GetType().GetProperty("Geometry")?.GetValue(el) is object gg &&
+                                gg.GetType().GetProperty("Faces")?.GetValue(gg) is System.Collections.ICollection fc ? fc.Count : 0)
+                        })
+                    };
+
+                    // Use simple string formatting to avoid new package dependencies
+                    var elems = string.Join(", ", summary.Elements.Select(x => $"Id={x.Id} Name={x.Name} Cat={x.Category} Verts={x.Vertices} Faces={x.Faces}"));
+                    ConnectorLogger.Info($"ElementDataModelSummary: {elems}");
+                }
+                catch (Exception ex)
+                {
+                    ConnectorLogger.Error($"Failed to create ElementDataModel summary: {ex.Message}");
+                }
 
                 var syncResult = await this.Client.SyncExchangeDataAsync(
                     dataExchangeIdentifier,
                     elementDataModel);
-                //ConnectorLogger.Info($"ExchangeId={exchangeItem.Id} Updated Successfully");
                 ConnectorLogger.Info("SyncExchangeDataAsync DONE");
+                ConnectorLogger.Info($"Elements Uploaded = {elementDataModel.Elements.Count()}");
 
                 await this.GenerateViewableAsync(exchangeItem);
+
+                // After triggering viewable generation, wait for ACC to process the exchange so viewer will show geometry
+                try
+                {
+                    RevitConnector.Logging.ConnectorLogger.Info($"Waiting for exchange processing for ExchangeId={exchangeItem.ExchangeID}");
+                    await WaitForExchangeProcessing(dataExchangeIdentifier, 90);
+                    RevitConnector.Logging.ConnectorLogger.Info($"Exchange processing wait completed for ExchangeId={exchangeItem.ExchangeID}");
+                    // Refresh details once processing finishes
+                    await this.UpdateExchangeDetailsAsync(exchangeItem);
+                }
+                catch (Exception ex)
+                {
+                    RevitConnector.Logging.ConnectorLogger.Error($"Error while waiting for exchange processing: {ex}");
+                }
             }
             catch (Exception e)
             {
@@ -274,6 +395,42 @@ namespace SampleConnector
             {
                 _ = Task.Run(async () => await this.UpdateExchangeDetailsAsync(exchangeItem));
             }
+        }
+
+        private async Task<bool> WaitForExchangeProcessing(DataExchangeIdentifier exchangeIdentifier, int timeoutSeconds = 60)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int attempt = 0;
+            var pollIntervalMs = 5000;
+
+            while (sw.Elapsed.TotalSeconds < timeoutSeconds)
+            {
+                attempt++;
+                try
+                {
+                    RevitConnector.Logging.ConnectorLogger.Info($"Polling exchange details (attempt {attempt}) for ExchangeId={exchangeIdentifier?.ExchangeId}");
+                    var resp = await this.Client.GetExchangeDetailsAsync(exchangeIdentifier);
+                    var details = resp.Value;
+                    if (details != null)
+                    {
+                        // Heuristic: consider processed when FileVersionUrn is present
+                        if (!string.IsNullOrEmpty(details.FileVersionUrn))
+                        {
+                            RevitConnector.Logging.ConnectorLogger.Info($"Exchange details indicate file version present: {details.FileVersionUrn}");
+                            return true;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    RevitConnector.Logging.ConnectorLogger.Warning($"Poll attempt {attempt} failed: {ex.Message}");
+                }
+
+                await Task.Delay(pollIntervalMs);
+            }
+
+            RevitConnector.Logging.ConnectorLogger.Warning($"WaitForExchangeProcessing timed out after {timeoutSeconds}s for ExchangeId={exchangeIdentifier?.ExchangeId}");
+            return false;
         }
 
         private static DataExchangeIdentifier CreateDataExchangeIdentifier(ExchangeItem exchangeItem)
@@ -341,7 +498,7 @@ namespace SampleConnector
         }
 
         // ── single method used by both Create and Update ──────────────────────
-        private async Task<ElementDataModel> BuildElementDataModel()
+        private async Task<ElementDataModel> BuildElementDataModel(string exchangeId = null, string collectionId = null)
         {
             var elementDataModel = ElementDataModel.Create(Client);
 
@@ -368,8 +525,7 @@ namespace SampleConnector
                         Faces = new List<Autodesk.GeometryUtilities.MeshAPI.Face>()
                     };
 
-                    foreach (var v in elem.Geometry.Vertices)
-                        mesh.Vertices.Add(new Autodesk.GeometryUtilities.MeshAPI.Vertex(v[0], v[1], v[2]));
+                    foreach (var v in elem.Geometry.Vertices)mesh.Vertices.Add(new Autodesk.GeometryUtilities.MeshAPI.Vertex(v[0], v[1], v[2]));
 
                     for (int fi = 0; fi < elem.Geometry.Faces.Count; fi++)
                     {
@@ -381,9 +537,11 @@ namespace SampleConnector
 
                         if (elem.Geometry.FaceColors != null && fi < elem.Geometry.FaceColors.Count)
                         {
-                            var fc = elem.Geometry.FaceColors[fi];
-                            face.FaceColor = new Autodesk.GeometryUtilities.MeshAPI.Color(fc[0], fc[1], fc[2], 255);
+
+                            var fc = elem.Geometry.FaceColors[fi];face.FaceColor = new Autodesk.GeometryUtilities.MeshAPI.Color(fc[0], fc[1], fc[2], 255);
+                            
                         }
+                        
 
                         mesh.Faces.Add(face);
                     }
@@ -393,22 +551,77 @@ namespace SampleConnector
                     if (mesh.Vertices.Count > 0)
                     {
                         var geom = ElementDataModel.CreateMeshGeometry(mesh, elem.Name);
-                        elementDataModel.SetElementGeometry(element, new List<ElementGeometry> { geom });
+
+                        elementDataModel.SetElementGeometry(
+                            element,
+                            new List<ElementGeometry> { geom });
+
+                        ConnectorLogger.Info(
+                            $"Geometry Assigned => {elem.Id} " +
+                            $"Verts={mesh.Vertices.Count} Faces={mesh.Faces.Count}");
                     }
 
-                    await AddRevitParameters(element, elem);
+                    await AddRevitParameters(element, elem, exchangeId, collectionId);
+
                 }
                 catch (Exception ex)
                 {
                     RevitConnector.Logging.ConnectorLogger.Error(
                         $"Element failed: {elem.Id} ({elem.Category}): {ex.Message}");
                 }
+
             }
 
             RevitConnector.Logging.ConnectorLogger.Info(
                 $"BuildElementDataModel done — {elementDataModel.Elements.Count()} elements");
 
+
+
             return elementDataModel;
+        }
+
+        // Publish current ExchangeContext to an existing exchange (upload model + trigger viewable)
+        public async Task PublishToExchangeAsync(string exchangeId, string collectionId, bool waitForProcessing = true)
+        {
+            RevitConnector.Logging.ConnectorLogger.Info($"PublishToExchangeAsync start ExchangeId={exchangeId} CollectionId={collectionId}");
+
+            try
+            {
+                // Build ElementDataModel from current ExchangeContext
+                var elementDataModel = await BuildElementDataModel(exchangeId, collectionId);
+
+                if (elementDataModel == null || !elementDataModel.Elements.Any())
+                {
+                    RevitConnector.Logging.ConnectorLogger.Warning("PublishToExchangeAsync: no elements to publish");
+                    return;
+                }
+
+                var identifier = new DataExchangeIdentifier
+                {
+                    ExchangeId = exchangeId,
+                    CollectionId = collectionId
+                };
+
+                RevitConnector.Logging.ConnectorLogger.Info("Uploading element data model to ACC...");
+                await this.Client.SyncExchangeDataAsync(identifier, elementDataModel);
+
+                RevitConnector.Logging.ConnectorLogger.Info("Triggering viewable generation...");
+#pragma warning disable CS0618
+                await this.Client.GenerateViewableAsync(identifier.ExchangeId, identifier.CollectionId);
+#pragma warning restore CS0618
+
+                if (waitForProcessing)
+                {
+                    RevitConnector.Logging.ConnectorLogger.Info("Waiting for exchange processing to complete...");
+                    await WaitForExchangeProcessing(identifier, 180);
+                    RevitConnector.Logging.ConnectorLogger.Info("PublishToExchangeAsync completed processing wait");
+                }
+            }
+            catch (Exception ex)
+            {
+                RevitConnector.Logging.ConnectorLogger.Error($"PublishToExchangeAsync failed: {ex.Message}");
+                throw;
+            }
         }
 
         private async Task<ElementDataModel> CreateInitialExchangeData()
@@ -422,83 +635,64 @@ namespace SampleConnector
         }
 
         // ── parameters ────────────────────────────────────────────────────────
-
-        private static async Task AddRevitParameters(Element element, ElementData data)
+        private static async Task AddRevitParameters(
+    Element element,
+    ElementData data,
+    string exchangeId = null,
+    string collectionId = null)
         {
-            // KEY FIX: suffix with element ID to guarantee unique parameter names
-            // DXSDK treats parameter names as global schema keys
-            var parameters = new Dictionary<string, string>();
-
-            if (!string.IsNullOrEmpty(data.Category))
-                parameters["Category"] = data.Category;
-
-
-
-            foreach (var kv in parameters)
+            try
             {
-                IParameter param = CreateSdkParameter(
-                    $"Category_{data.Id}",
-                    kv.Value,
-                    "General");
+                ConnectorLogger.Info($"PARAM TEST START : {data.Id}");
 
-                try
-                {
-                    var result = await element.CreateInstanceParameterAsync(param);
+                var param = new Parameter(
+                    "TestParam",
+                    "Hello");
 
-                    ConnectorLogger.Info(
-                        $"SchemaId={result.SchemaId}");
-                }
-                catch (Exception ex)
-                {
-                    ConnectorLogger.Error(ex.ToString());
-                }
+                var result = await element.CreateInstanceParameterAsync(param);
+
+                ConnectorLogger.Info(
+                    $"PARAM TEST SUCCESS : SchemaId={result?.SchemaId}");
             }
-
-            //foreach (var kv in parameters)
-            //{
-            //    //IParameter param = new Parameter($"Category_{data.Id}",new ParameterDataType(kv.Value),Spec.String.DisplayName());
-
-            //    //var param = new Parameter($"Category_{data.Id}", new ParameterDataType(kv.Value), Spec.String.DisplayName());
-
-            //    // = new Parameter(kv.Key, new ParameterDataType(kv.Value));
-            //    //{
-            //    //    SampleText = kv.Value,
-            //    //    Description = kv.Key,
-            //    //    ReadOnly = false,
-            //    //    IsCustomParameter = true,
-            //    //    GroupID = Group.General.DisplayName()
-            //    //};
-
-            //    //IParameter param = null;
-            //    //param = new Autodesk.DataExchange.DataModels.Parameter(kv.Key, new ParameterDataType(kv.Value)
-            //    //{
-            //    //    SampleText = kv.Value,
-            //    //    Description = kv.Key,
-            //    //    ReadOnly = false,
-            //    //    IsCustomParameter = true,
-            //    //    GroupID = Group.General.DisplayName()
-
-            //    //});
-
-            //    IParameter param = CreateSdkParameter($"Category_{data.Id}",kv.Value,"General");
-
-            //    try
-            //    {
-            //        ConnectorLogger.Info($"Before CreateInstanceParameterAsync {kv.Key}");
-
-            //        var result =
-            //            await element.CreateInstanceParameterAsync(param);
-
-            //        ConnectorLogger.Info($"After CreateInstanceParameterAsync {kv.Key}");
-            //    }
-            //    catch (Exception ex)
-            //    {
-            //        ConnectorLogger.Error(ex.ToString());
-            //    }
-            //}
-
-
+            catch (Exception ex)
+            {
+                ConnectorLogger.Error(
+                    $"PARAM TEST FAILED : {ex}");
+            }
         }
+        //private static async Task AddRevitParameters(Element element, ElementData data, string exchangeId = null, string collectionId = null)
+        //{
+        //    var parameters = new Dictionary<string, string>();
+
+        //    if (!string.IsNullOrEmpty(data.Category))
+        //        parameters["Category"] = data.Category;
+
+        //    ConnectorLogger.Info($"AddRevitParameters start for ElementId={data.Id} ElementName={data.Name} ParamsCount={parameters.Count}");
+        //    foreach (var kv in parameters)
+        //    {
+        //        var paramName = $"Category_{data.Id}";
+        //        try
+        //        {
+        //            ConnectorLogger.Info($"Creating parameter for element {data.Id}: Name={paramName} Value={kv.Value}");
+
+        //            IParameter param = CreateSdkParameter(
+        //                paramName,
+        //                kv.Value,
+        //                "General");
+
+        //            await element.CreateInstanceParameterAsync(param);
+
+        //            ConnectorLogger.Info($"Created Param => {paramName} for ElementId={data.Id}");
+        //        }
+        //        catch (Exception ex)
+        //        {
+        //            ConnectorLogger.Error(ex);
+        //            ConnectorLogger.Error($"Failed creating param {paramName} for ElementId={data.Id}: {ex.Message}");
+        //        }
+        //    }
+        //    ConnectorLogger.Info($"AddRevitParameters completed for ElementId={data.Id}");
+
+        //}
 
         private async Task UpdateLocalExchange(ExchangeItem exchangeItem)
         {
@@ -530,6 +724,103 @@ namespace SampleConnector
             {
                 RevitConnector.Logging.ConnectorLogger.Info($"UpdateLocalExchange: no matching local exchange found for ExchangeId={exchange?.ExchangeID}");
             }
+
+            // Try to fetch element data model and populate shared ExchangeContext so Revit importer can consume it
+            try
+            {
+                var modelResponse = await this.Client.GetElementDataModelAsync(dataExchangeIdentifier);
+                var model = modelResponse.Value;
+                if (model?.Elements != null)
+                {
+                    ExchangeContext.Clear();
+
+
+
+                    foreach (var se in model.Elements)
+                    {
+                        try
+                        {
+                            // Minimal mapping: Id/Name/Category are commonly present
+                            var ed = new SharedModels.ElementData
+                            {
+                                Id = GetPropString(se, "Id") ?? GetPropString(se, "id") ?? "",
+                                Name = GetPropString(se, "Name") ?? GetPropString(se, "name") ?? "",
+                                Category = GetPropString(se, "Category") ?? GetPropString(se, "category") ?? "",
+                                FamilyType = GetPropString(se, "FamilyType") ?? "",
+                                Level = GetPropString(se, "Level") ?? "",
+                                MaterialName = GetPropString(se, "MaterialName") ?? "",
+                            };
+
+                            // Try numeric bounding fields via reflection
+                            TrySetDoubleProp(se, "MinX", v => ed.MinX = v);
+                            TrySetDoubleProp(se, "MinY", v => ed.MinY = v);
+                            TrySetDoubleProp(se, "MinZ", v => ed.MinZ = v);
+                            TrySetDoubleProp(se, "MaxX", v => ed.MaxX = v);
+                            TrySetDoubleProp(se, "MaxY", v => ed.MaxY = v);
+                            TrySetDoubleProp(se, "MaxZ", v => ed.MaxZ = v);
+
+                            // Numeric metrics
+                            TrySetDoubleProp(se, "Length", v => ed.Length = v);
+                            TrySetDoubleProp(se, "Area", v => ed.Area = v);
+                            TrySetDoubleProp(se, "Volume", v => ed.Volume = v);
+                            TrySetDoubleProp(se, "Height", v => ed.Height = v);
+                            TrySetDoubleProp(se, "Width", v => ed.Width = v);
+                            TrySetDoubleProp(se, "Thickness", v => ed.Thickness = v);
+                            TrySetDoubleProp(se, "Sill", v => ed.Sill = v);
+
+                            // Try to extract parameters dictionary if available
+                            try
+                            {
+                                var pprop = se.GetType().GetProperty("Parameters");
+                                if (pprop != null)
+                                {
+                                    var pval = pprop.GetValue(se);
+                                    if (pval is System.Collections.IDictionary dict)
+                                    {
+                                        foreach (var key in dict.Keys)
+                                        {
+                                            try
+                                            {
+                                                var sval = dict[key]?.ToString();
+                                                if (key != null && sval != null)
+                                                    ed.Parameters[key.ToString()] = sval;
+                                            }
+                                            catch { }
+                                        }
+                                    }
+                                }
+                            }
+                            catch { }
+
+                            ExchangeContext.Elements.Add(ed);
+                        }
+                        catch (Exception ex)
+                        {
+                            RevitConnector.Logging.ConnectorLogger.Error($"UpdateLocalExchange: failed to map element {se?.Id}: {ex.Message}");
+                        }
+                    }
+
+                    RevitConnector.Logging.ConnectorLogger.Info($"UpdateLocalExchange: populated ExchangeContext with {ExchangeContext.Elements.Count} elements");
+                }
+            }
+            catch (Exception ex)
+            {
+                RevitConnector.Logging.ConnectorLogger.Error($"UpdateLocalExchange: failed to fetch element model: {ex.Message}");
+            }
+
+            // If running inside Revit, attempt to import the exchange elements into the Revit document
+            try
+            {
+                RevitConnector.Logging.ConnectorLogger.Info(
+                    "Raising ImportExchange ExternalEvent");
+
+                ExchangeContext.ImportExchangeAction?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                RevitConnector.Logging.ConnectorLogger.Error(
+                    $"Failed to raise ExternalEvent: {ex}");
+            }
         }
 
         public List<DataExchange> GetLocalExchanges()
@@ -540,8 +831,15 @@ namespace SampleConnector
 
         public void SetLocalExchanges(List<DataExchange> dataExchanges)
         {
-            RevitConnector.Logging.ConnectorLogger.Info($"SetLocalExchanges adding {dataExchanges?.Count ?? 0} exchanges");
+            localStorage.Clear();
+
+            ConnectorLogger.Info(
+                $"SetLocalExchanges adding {dataExchanges?.Count ?? 0} exchanges");
+
             localStorage.AddRange(dataExchanges);
+
+            //RevitConnector.Logging.ConnectorLogger.Info($"SetLocalExchanges adding {dataExchanges?.Count ?? 0} exchanges");
+            //localStorage.AddRange(dataExchanges);
         }
 
         public override Task<IEnumerable<string>> UnloadExchangesAsync(
@@ -595,32 +893,48 @@ namespace SampleConnector
         }
 
 
-
-        private static IParameter CreateSdkParameter(
-    string name,
-    object value,
-    string group)
+        private static IParameter CreateSdkParameter(string name,object value,string group)
         {
-            IParameter parameter;
-
-            if (value is double doubleValue)
+            return new Parameter(
+                name,
+                value?.ToString() ?? "")
             {
-                parameter = new Parameter(name, doubleValue);
-            }
-            else if (value is int intValue)
-            {
-                parameter = new Parameter(name, intValue);
-            }
-            else
-            {
-                parameter = new Parameter(name, value?.ToString() ?? "");
-            }
+                IsCustomParameter = true
+            };
+        }
 
-            parameter.SampleText = name;
-            parameter.Description = $"{name} ({group})";
-            parameter.ReadOnly = false;
+        // Reflection helpers used when mapping element model objects returned by SDK
+        private static string GetPropString(object obj, string propName)
+        {
+            try
+            {
+                var p = obj.GetType().GetProperty(propName);
+                if (p == null) return null;
+                var v = p.GetValue(obj);
+                return v?.ToString();
+            }
+            catch { return null; }
+        }
 
-            return parameter;
+        private static void TrySetDoubleProp(object obj, string propName, System.Action<double> setter)
+        {
+            try
+            {
+                var p = obj.GetType().GetProperty(propName);
+                if (p == null) return;
+                var val = p.GetValue(obj);
+                if (val == null) return;
+                if (val is double d)
+                {
+                    setter(d);
+                    return;
+                }
+                if (double.TryParse(val.ToString(), out double parsed))
+                {
+                    setter(parsed);
+                }
+            }
+            catch { }
         }
     }
 }

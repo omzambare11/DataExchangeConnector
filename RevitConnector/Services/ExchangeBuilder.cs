@@ -1,4 +1,5 @@
 ﻿using Autodesk.Revit.UI;
+using RevitConnector.Logging;
 using RevitConnector.Shared;
 using SharedModels;
 using System.Linq;
@@ -10,6 +11,20 @@ namespace RevitConnector.Services
     {
         public static void Build()
         {
+
+            ConnectorLogger.Info(
+        $"ExchangeBuilder.Build invoked");
+
+            ConnectorLogger.Info(
+                $"Document Null = {RevitContext.Document == null}");
+
+            if (RevitContext.Document == null)
+            {
+                ConnectorLogger.Error(
+                    "RevitContext.Document is NULL");
+                return;
+            }
+
             RevitConnector.Logging.ConnectorLogger.Info("ExchangeBuilder.Build invoked");
             ExchangeContext.Clear();
 
